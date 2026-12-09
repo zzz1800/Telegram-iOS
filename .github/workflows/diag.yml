@@ -1,0 +1,13 @@
+name: diag
+on:
+  workflow_dispatch:
+jobs:
+  t:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: env
+        run: |
+          sw_vers
+          xcodebuild -version || true
+          echo DIAG-OK

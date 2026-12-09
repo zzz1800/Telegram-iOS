@@ -289,18 +289,15 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
             }
         }
         
-        let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-        var enableLocalIfPossible = false
-        switch translationConfiguration.auto {
-        case .system:
-            if #available(iOS 18.0, *) {
-                enableLocalIfPossible = true
-            }
-        default:
-            break
-        }
-        return context.engine.messages.translateMessages(messageIds: messageIdsToTranslate, fromLang: fromLang, toLang: toLang, enableLocalIfPossible: enableLocalIfPossible)
-        |> `catch` { _ -> Signal<Never, NoError> in
+        // TGTranslate: 本地通道（Google / 百度）优先，不再依赖服务端 translation.auto 与 iOS 18。
+        // 未配置任何通道时此值为 true 也无害：service 返回 nil，引擎自动回退官方 MTProto。
+        // 注意：必须用 let —— 该 target 开了 -warnings-as-errors，"never mutated" 会直接中断编译。
+        let enableLocalIfPossible = true
+        // TGTranslate: fromLang 为空时用 auto，否则本地通道整条被跳过（这正是"毫无反应"的原因之一）
+        let effectiveFromLang: String = fromLang ?? "auto"
+        return context.engine.messages.translateMessages(messageIds: messageIdsToTranslate, fromLang: effectiveFromLang, toLang: toLang, enableLocalIfPossible: enableLocalIfPossible)
+        |> `catch` { error -> Signal<Never, NoError> in
+            TranslationLog.log("incoming", "翻译失败: \(error)（from=\(effectiveFromLang) to=\(toLang) 条数=\(messageIdsToTranslate.count)）")
             return .complete()
         }
     } |> switchToLatest
@@ -364,7 +361,8 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
             context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
         )
         |> mapToSignal { settings, autoTranslateEnabled in
-            if !settings.translateChats && !autoTranslateEnabled {
+            if !settings.translateChats && !autoTranslateEnabled && !TranslationProviderSettingsStore.shared.load().translateIncoming {
+                // TGTranslate: 本地开关也能开启整聊翻译
                 return .single(nil)
             }
             
@@ -479,7 +477,8 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                             let isEnabled: Bool
                             if let currentIsEnabled = cached?.isEnabled {
                                 isEnabled = currentIsEnabled
-                            } else if autoTranslateEnabled {
+                            } else if autoTranslateEnabled || TranslationProviderSettingsStore.shared.load().translateIncoming {
+                                // TGTranslate: 本地开关也能开启整聊翻译，不再依赖服务端/会员标记
                                 isEnabled = true
                             } else {
                                 isEnabled = false

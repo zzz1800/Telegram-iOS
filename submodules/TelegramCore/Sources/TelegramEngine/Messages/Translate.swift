@@ -30,6 +30,23 @@ public enum TranslationTone: String {
 }
 
 func _internal_translate(network: Network, text: String, toLang: String, entities: [MessageTextEntity] = [], tone: TranslationTone = .neutral, peer: Api.InputPeer? = nil, messageId: Int32? = nil) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
+    // TGTranslate: 本地通道（Google/百度）优先，无结果再回退官方服务器。
+    // 之前这里只 `return nil`，UI 会把原文当译文显示（翻译面板「到 中文」里还是英文就是这个原因）。
+    if let service = engineExperimentalInternalTranslationService {
+        return service.translate(texts: [AnyHashable(0): text], fromLang: "auto", toLang: toLang)
+        |> castError(TranslationError.self)
+        |> mapToSignal { result -> Signal<(String, [MessageTextEntity])?, TranslationError> in
+            guard let translated = result?[AnyHashable(0)], !translated.isEmpty else {
+                TranslationLog.log("translate", "本地通道无结果，回退官方服务器 (单条 to=\(toLang))")
+                return _internal_translateOfficial(network: network, text: text, toLang: toLang, entities: entities, tone: tone, peer: peer, messageId: messageId)
+            }
+            return .single((translated, []))
+        }
+    }
+    return _internal_translateOfficial(network: network, text: text, toLang: toLang, entities: entities, tone: tone, peer: peer, messageId: messageId)
+}
+
+func _internal_translateOfficial(network: Network, text: String, toLang: String, entities: [MessageTextEntity] = [], tone: TranslationTone = .neutral, peer: Api.InputPeer? = nil, messageId: Int32? = nil) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
     var flags: Int32 = 0
 
     if tone != .neutral {
@@ -78,6 +95,18 @@ func _internal_translate(network: Network, text: String, toLang: String, entitie
 }
 
 func _internal_composeMessageWithAI(account: Account, text: String, entities: [MessageTextEntity], proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, emojify: Bool = false) -> Signal<(String, [MessageTextEntity]), TranslationError> {
+    // TGTranslate: AI 撰写面板里选「翻译」时走本地通道，避免依赖服务端 AICOMPOSE 配额。
+    if let toLang = translateToLang, !proofread, changeStyle == nil, !emojify,
+       let service = engineExperimentalInternalTranslationService {
+        return service.translate(texts: [AnyHashable(0): text], fromLang: "auto", toLang: toLang)
+        |> map { result -> (String, [MessageTextEntity]) in
+            guard let translated = result?[AnyHashable(0)] else {
+                return (text, entities)
+            }
+            return (translated, [])
+        }
+        |> castError(TranslationError.self)
+    }
     var flags: Int32 = 0
     if proofread {
         flags |= (1 << 0)
@@ -173,6 +202,36 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
 }
 
 func _internal_translateTexts(network: Network, texts: [(String, [MessageTextEntity])], toLang: String, tone: TranslationTone = .neutral) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
+    // TGTranslate: 本地通道优先；只要有一条拿不到结果就整体回退官方服务器。
+    // 之前是 `guard let translated else { return item }` —— 静默返回原文，UI 看起来像"点了没反应"。
+    if let service = engineExperimentalInternalTranslationService {
+        var payload: [AnyHashable: String] = [:]
+        for (index, item) in texts.enumerated() {
+            payload[AnyHashable(index)] = item.0
+        }
+        return service.translate(texts: payload, fromLang: "auto", toLang: toLang)
+        |> castError(TranslationError.self)
+        |> mapToSignal { result -> Signal<[(String, [MessageTextEntity])], TranslationError> in
+            let values = result ?? [:]
+            var missing = values.isEmpty
+            if !missing {
+                for index in 0 ..< texts.count where (values[AnyHashable(index)] ?? "").isEmpty {
+                    missing = true
+                }
+            }
+            if missing {
+                TranslationLog.log("translate", "本地通道无结果，回退官方服务器 (批量 \(texts.count) 条, to=\(toLang))")
+                return _internal_translateTextsOfficial(network: network, texts: texts, toLang: toLang, tone: tone)
+            }
+            return .single(texts.enumerated().map { index, item -> (String, [MessageTextEntity]) in
+                return (values[AnyHashable(index)] ?? item.0, [])
+            })
+        }
+    }
+    return _internal_translateTextsOfficial(network: network, texts: texts, toLang: toLang, tone: tone)
+}
+
+private func _internal_translateTextsOfficial(network: Network, texts: [(String, [MessageTextEntity])], toLang: String, tone: TranslationTone = .neutral) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
     var flags: Int32 = 0
     flags |= (1 << 1)
     
@@ -231,6 +290,7 @@ public protocol ExperimentalInternalTranslationService: AnyObject {
 }
 
 public var engineExperimentalInternalTranslationService: ExperimentalInternalTranslationService?
+    = MultiProviderTranslationService.shared
 
 /// Translates rich messages (those carrying a `RichTextMessageAttribute`) by id via
 /// `messages.translateRichMessage`, stores each result as a `TranslationMessageAttribute` with the
@@ -369,7 +429,26 @@ private func _internal_translateMessagesByPeerId(account: Account, peerId: Engin
                     |> castError(TranslationError.self)
                     |> mapToSignal { resultTexts -> Signal<Api.messages.TranslatedText?, TranslationError> in
                         guard let resultTexts else {
-                            return .fail(.generic)
+                            // TGTranslate: 本地通道（Google/百度）无结果时回退官方服务器翻译，
+                            // 保证「至少还能翻」，而不是静默失败。
+                            TranslationLog.log("translate", "本地通道无结果，回退官方服务器 (to=\(toLang))")
+                            return account.network.request(Api.functions.messages.translateText(flags: flags, peer: inputPeer, id: id, text: nil, toLang: toLang, tone: tone != .neutral ? tone.rawValue : nil))
+                            |> map(Optional.init)
+                            |> mapError { error -> TranslationError in
+                                if error.errorDescription.hasPrefix("FLOOD_WAIT") {
+                                    return .limitExceeded
+                                } else if error.errorDescription == "MSG_ID_INVALID" {
+                                    return .invalidMessageId
+                                } else if error.errorDescription == "INPUT_TEXT_EMPTY" {
+                                    return .textIsEmpty
+                                } else if error.errorDescription == "INPUT_TEXT_TOO_LONG" {
+                                    return .textTooLong
+                                } else if error.errorDescription == "TO_LANG_INVALID" {
+                                    return .invalidLanguage
+                                } else {
+                                    return .generic
+                                }
+                            }
                         }
                         var result: [Api.TextWithEntities] = []
                         for messageId in plainMessageIds {

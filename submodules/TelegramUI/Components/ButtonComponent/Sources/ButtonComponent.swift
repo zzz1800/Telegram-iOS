@@ -534,8 +534,14 @@ public final class ButtonComponent: Component {
                     let t = CGFloat(index) / 8
                     return UIColor.black.withAlphaComponent(1 - t * t * (3 - 2 * t)).cgColor
                 }
-                mask.locations = (0...8).map { index in
-                    NSNumber(value: Double(max(0, 1 - 18 / r) + min(1, 18 / r) * CGFloat(index) / 8))
+                // Explicitly typed intermediates: the original single expression mixed
+                // Int/CGFloat/Double overloads of max/min and made Swift 6.2's solver time out.
+                let ratio: CGFloat = 18 / r
+                let baseLocation: CGFloat = max(0, 1 - ratio)
+                let locationSpan: CGFloat = min(1, ratio)
+                mask.locations = (0...8).map { index -> NSNumber in
+                    let value = baseLocation + locationSpan * (CGFloat(index) / 8)
+                    return NSNumber(value: Double(value))
                 }
                 layer.mask = mask
             }

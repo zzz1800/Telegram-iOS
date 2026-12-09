@@ -70,16 +70,25 @@ jobs:
       - name: 修补 webrtc nullability（clang 26 在 ObjC 模式下拒绝 absl_nonnull 修饰 C++ 模板返回值）
         run: |
           set -x
-          F="$GITHUB_WORKSPACE/third-party/webrtc/webrtc/api/make_ref_counted.h"
+          ROOT="$GITHUB_WORKSPACE"
+          # 1) 去掉 make_ref_counted.h 里修饰 C++ 模板返回值的 absl_nonnull
+          F="$ROOT/third-party/webrtc/webrtc/api/make_ref_counted.h"
           if [ -f "$F" ]; then
-            echo "--- before ---"
-            grep -n "absl_nonnull scoped_refptr" "$F" || true
             sed -i '' 's/absl_nonnull scoped_refptr/scoped_refptr/g' "$F"
-            echo "--- after ---"
-            grep -n "absl_nonnull scoped_refptr" "$F" && echo "::error::still present" || echo "clean"
+            echo "patched make_ref_counted.h"
           else
-            echo "::warning::make_ref_counted.h not found, skip"
+            echo "::warning::make_ref_counted.h missing"
           fi
+          # 2) 兜底：让 absl_nonnull 在 ObjC++ 下不再展开成 _Nonnull（一次性解决同类问题）
+          cnt=0
+          for h in $(find "$ROOT/third-party/webrtc" -maxdepth 4 -name 'nullability.h' 2>/dev/null); do
+            echo "found $h"
+            sed -i '' 's/^#define absl_nonnull _Nonnull$/#define absl_nonnull/' "$h"
+            grep -n '^#define absl_nonnull' "$h" || true
+            cnt=$((cnt+1))
+          done
+          echo "nullability.h patched: $cnt"
+          if [ "$cnt" -eq 0 ]; then echo "::warning::no nullability.h found"; fi
 
       - name: 环境自检（失败时先看这一步的日志）
         run: |

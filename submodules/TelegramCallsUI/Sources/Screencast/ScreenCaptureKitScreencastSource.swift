@@ -38,12 +38,9 @@ enum ScreencastCaptureKit {
             return false
         }
         #if canImport(ScreenCaptureKit)
-        if #available(iOS 27.0, *) {
-            let isAvailable = SCContentSharingPicker.shared.isAvailable
-            Logger.shared.log("Screencast", isAvailable ? "capture path: in-app (ScreenCaptureKit)" : "capture path: broadcast extension (SCContentSharingPicker.isAvailable is false)")
-            return isAvailable
-        }
-        Logger.shared.log("Screencast", "capture path: broadcast extension (before iOS 27)")
+        // TGTranslate: built with an SDK older than the one 13.5 targets (no SCContentSharingPicker);
+        // the in-app capture path stays off and the broadcast extension is used, as before iOS 27.
+        Logger.shared.log("Screencast", "capture path: broadcast extension (SDK without iOS 27 ScreenCaptureKit API)")
         #else
         Logger.shared.log("Screencast", "capture path: broadcast extension (built without ScreenCaptureKit)")
         #endif
@@ -52,16 +49,12 @@ enum ScreencastCaptureKit {
 
     /// A new call's handle on the capture, on iOS 27+ device builds; else nil.
     static func makeSource() -> ScreencastCaptureKitSource? {
-        #if canImport(ScreenCaptureKit)
-        if #available(iOS 27.0, *) {
-            return ScreenCaptureKitScreencastClient(capture: ScreenCaptureKitScreencastSource.shared)
-        }
-        #endif
+        // TGTranslate: no iOS 27 ScreenCaptureKit in this SDK.
         return nil
     }
 }
 
-#if canImport(ScreenCaptureKit)
+#if false
 
 private func screencastCaptureKitLog(_ text: String) {
     Logger.shared.log("Screencast", "CaptureKit: \(text)")

@@ -781,7 +781,7 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
 }
 
 private func enqueueMessagesTransformed(account: Account, peerId: PeerId, messages: [EnqueueMessage]) -> Signal<[MessageId?], NoError> {
-    let signal: Signal<[(Bool, EnqueueMessage)], NoError>
+    let scheduledBatch = messages.allSatisfy { message in
         message.attributes.contains { attribute in
             guard let schedule = attribute as? OutgoingScheduleInfoMessageAttribute else { return false }
             return schedule.scheduleTime != scheduleWhenOnlineTimestamp

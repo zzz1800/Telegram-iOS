@@ -436,7 +436,14 @@ final class TextProcessingTranslateContentComponent: Component {
                     if let initialLanguage = component.externalState.initialLanguage, !initialLanguage.isEmpty {
                         toLanguage = initialLanguage
                     }
+                    // TGTranslate: 目标语言必须规范化再发。中文环境下 baseLanguageCode 是 `zh-Hans`，
+                    // 直接发给 messages.translateText 会被判 TO_LANG_INVALID → 结果 nil → UI 显示原文，
+                    // 表现为「每次都要手动重选一次语言才翻译」（下拉框给的是规范码 `zh`）。
+                    toLanguage = normalizeTranslationLanguage(toLanguage)
+                    TranslationLog.log("translate", "首帧请求 to=\(toLanguage) from=\(fromLanguage)")
                     component.externalState.result = (toLanguage, nil, [])
+                    // reset 必须留 false：true 会在 update() 里 dispose 掉自己正在用的 processDisposable，
+                    // 真机实测会把「输入翻译」整个弄没（34470 vs 34466 对照）。触发问题由语言码规范化解决。
                     self.beginTranslationIfNecessary(reset: false, force: false)
                 case let .stylize(isComposeWithAI):
                     if isComposeWithAI {

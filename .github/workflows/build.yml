@@ -67,6 +67,21 @@ jobs:
           git submodule sync --recursive
           git submodule update --init --recursive --jobs 8
 
+      - name: 修补 webrtc nullability（clang 26 在 ObjC 模式下拒绝 absl_nonnull 修饰 C++ 模板返回值）
+        run: |
+          set -x
+          cd "$SOURCE_DIR"
+          F=third-party/webrtc/webrtc/api/make_ref_counted.h
+          if [ -f "$F" ]; then
+            echo "--- before ---"
+            grep -n "absl_nonnull scoped_refptr" "$F" || true
+            sed -i '' 's/absl_nonnull scoped_refptr/scoped_refptr/g' "$F"
+            echo "--- after ---"
+            grep -n "absl_nonnull" "$F" || echo "no absl_nonnull left"
+          else
+            echo "::warning::make_ref_counted.h not found, skip"
+          fi
+
       - name: 环境自检（失败时先看这一步的日志）
         run: |
           set -x

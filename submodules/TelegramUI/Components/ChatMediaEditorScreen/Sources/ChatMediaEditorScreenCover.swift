@@ -151,7 +151,14 @@ extension ChatMediaEditorScreen.Node {
     }
 
     private func clampedCoverPosition(_ position: Double) -> Double {
-        let duration = self.playerState?.tracks.first(where: { $0.id == 0 })?.duration ?? self.subject.duration
+        // Swift 6.2 infers the nested optional chain as Double?? (?? unwraps only one
+        // level); flatten explicitly with if-let so both Swift 6.2 and 6.3 agree.
+        let duration: Double
+        if let playerState = self.playerState, let track = playerState.tracks.first(where: { $0.id == 0 }) {
+            duration = track.duration
+        } else {
+            duration = self.subject.duration
+        }
         return chatMediaEditorCoverClampedPosition(position, trimRange: self.mediaEditor.values.videoTrimRange, duration: duration)
     }
 

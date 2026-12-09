@@ -186,7 +186,9 @@ public func canTranslateChats(context: AccountContext) -> Bool {
     default:
         break
     }
-    return chatTranslationAvailable
+    // TGTranslate: 本地通道（Google/百度）已接管，不再要求服务端 translation.auto 或 iOS 18
+    _ = chatTranslationAvailable
+    return true
 }
 
 public func canTranslateText(context: AccountContext, text: String, showTranslate: Bool, showTranslateIfTopical: Bool = false, ignoredLanguages: [String]?) -> (canTranslate: Bool, language: String?) {
@@ -228,7 +230,9 @@ func translationAvailability(text: String, showTranslate: Bool, showTranslateIfT
     guard showTranslate || showTranslateIfTopical, text.count > 0 else {
         return (false, nil)
     }
-    let showTranslate = showTranslate && translateButtonAvailable
+    // TGTranslate: 跳过「按钮可用性」闸（原逻辑在 iOS 18 以下直接把翻译按钮关掉）
+    _ = translateButtonAvailable
+    let showTranslateEnabled = showTranslate
     
     let text = String(text.prefix(64))
     languageRecognizer.processString(text)
@@ -236,7 +240,7 @@ func translationAvailability(text: String, showTranslate: Bool, showTranslateIfT
     languageRecognizer.reset()
     
     var supportedTranslationLanguages = supportedTranslationLanguages
-    if !showTranslate && showTranslateIfTopical {
+    if !showTranslateEnabled && showTranslateIfTopical {
         supportedTranslationLanguages = ["uk", "ru"]
     }
             

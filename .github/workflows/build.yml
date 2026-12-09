@@ -124,7 +124,8 @@ jobs:
           python3 scripts/renew_profiles.py --days 365
 
       - name: 恢复 Bazel 缓存（二次构建提速）
-        uses: actions/cache@v4
+        id: bazel-cache
+        uses: actions/cache/restore@v4
         continue-on-error: true
         with:
           path: /Users/Shared/bazel-cache
@@ -216,6 +217,14 @@ jobs:
             翻译通道：Google (gtx) / 百度（可选，需自备 APPID+密钥）
           files: ${{ env.SOURCE_DIR }}/build/artifacts/Telegram.ipa
           fail_on_unmatched_files: true
+
+      - name: 保存 Bazel 缓存（构建失败也保存，否则下一轮又从零编译）
+        if: always()
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /Users/Shared/bazel-cache
+          key: bazel-${{ runner.os }}-${{ hashFiles('versions.json') }}-${{ github.run_id }}
 
       - name: 失败时上传日志
         if: failure()

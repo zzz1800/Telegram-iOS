@@ -53,6 +53,20 @@ extension RichTextEngineEditorView {
         // The selection is the edit's SUBJECT, not a casualty of it: alignment and the header toggle
         // act on it and leave it for the next pick (K3, 2026-09-11: choosing an alignment dropped
         // the column selection). A structural action clears it itself afterwards, as legacy does.
+        // Swift 6.2 (Xcode 26) CopyPropagation SIL pass crashes with an ownership
+        // assertion (begin_borrow/end_borrow on EngineBlockRole) on the nested
+        // `cell.flatMap { freshRoles.firstIndex { ... } }` closure. Compute the
+        // caret target with plain indexed access — no borrowed closure parameters.
+        var target = 0
+        if let wanted = cell {
+            for idx in freshRoles.indices {
+                if let coords = freshRoles[idx].tableCellCoordinates,
+                   coords.row == wanted.row, coords.column == wanted.column {
+                    target = idx
+                    break
+                }
+            }
+        }
         let wasParking = isParkingCaretForStructuralSelection
         isParkingCaretForStructuralSelection = true
         defer { isParkingCaretForStructuralSelection = wasParking }
@@ -66,9 +80,6 @@ extension RichTextEngineEditorView {
                     restoreStyleFlat(NSRange(location: offset, length: block.length), from: block)
                     offset += block.length + 1
                 }
-                let target = cell.flatMap { wanted in
-                    freshRoles.firstIndex { $0.tableCellCoordinates.map { $0 == wanted } ?? false }
-                } ?? 0
                 engineSelectedRange = NSRange(
                     location: flatOffset(ofRoleAt: roles.lowerBound + target), length: 0)
             }

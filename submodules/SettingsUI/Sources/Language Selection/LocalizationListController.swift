@@ -143,13 +143,15 @@ public class LocalizationListController: ViewController {
         self.context = context
         self.focusOnItemTag = focusOnItemTag
         
-        tgTranslatePresentSettings = { [weak self] in
-            self?.presentTGTranslateSettings()
-        }
-        
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
         super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData))
+        
+        // TGTranslate: assigning a closure that captures [weak self] before super.init
+        // is rejected by Swift 6.2 ("'self' used before 'super.init' call"); move it after.
+        tgTranslatePresentSettings = { [weak self] in
+            self?.presentTGTranslateSettings()
+        }
         
         self.editItem = UIBarButtonItem(title: "___done", style: .done, target: self, action: #selector(self.editPressed))
         self.editItem.staysInRow = true
